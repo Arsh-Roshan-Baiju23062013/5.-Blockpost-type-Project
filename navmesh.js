@@ -1,8 +1,9 @@
 /* global AFRAME */
 
 /**
- * Builds a walkable NavMesh (Three.js BufferGeometry) from a ground plane
- * and a set of obstacle boxes, and exposes A* pathfinding over the grid.
+ * navmesh-builder
+ * Builds a walkable grid + wireframe mesh from a ground entity and obstacle
+ * boxes, and exposes collision checks and A* pathfinding.
  */
 AFRAME.registerComponent('navmesh-builder', {
   schema: {
@@ -10,37 +11,50 @@ AFRAME.registerComponent('navmesh-builder', {
     obstacles: { type: 'string', default: '.obstacle' },
     cellSize: { type: 'number', default: 0.5 },
     agentRadius: { type: 'number', default: 0.4 },
-    yOffset: { type: 'number', default: 0.03 }
+    yOffset: { type: 'number', default: 0.03 },
+    stepHeight: { type: 'number', default: 0.3 },   // obstacles lower than this are walked over (floor slabs)
+    agentHeight: { type: 'number', default: 1.8 }   // obstacles higher than this are walked under (roofs, lintels)
   },
 
   init() {
     this.walkableGrid = [];
+    this.obstacleBoxes = [];
     this.cols = 0;
     this.rows = 0;
     this.bounds = null;
+    this.ready = false;
 
-    // Wait for scene & geometry to be ready
-    this.el.sceneEl.addEventListener('loaded', () => {
-      this.buildNavMesh();
-    });
+    const build = () => {
+      // Small delay so every entity's geometry/mesh exists before measuring
+      setTimeout(() => this.buildNavMesh(), 50);
+    };
+
+    if (this.el.sceneEl.hasLoaded) build();
+    else this.el.sceneEl.addEventListener('loaded', build);
   },
 
   buildNavMesh() {
     const THREE = AFRAME.THREE;
-    const { ground, obstacles, cellSize, agentRadius, yOffset } = this.data;
-    if (!ground) return;
+    const { ground, obstacles, cellSize, agentRadius, yOffset, stepHeight, agentHeight } = this.data;
+    if (!ground) {
+      console.warn('[navmesh-builder] ground selector matched nothing');
+      return;
+    }
 
     ground.object3D.updateMatrixWorld(true);
     const groundBox = new THREE.Box3().setFromObject(ground.object3D);
     this.bounds = groundBox;
 
-    // Collect expanded bounding boxes for all obstacles
-    const obstacleEls = Array.from(this.el.sceneEl.querySelectorAll(obstacles));
-    const obstacleBoxes = obstacleEls.map((el) => {
+    // Obstacle footprints: expanded by agentRadius in X/Z only, and skipped if
+    // they are too low to block (floor slabs) or too high to block (roofs, lintels).
+    this.obstacleBoxes = [];
+    Array.from(this.el.sceneEl.querySelectorAll(obstacles)).forEach((el) => {
       el.object3D.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(el.object3D);
-      box.expandByScalar(agentRadius);
-      return box;
+      if (box.max.y <= stepHeight || box.min.y >= agentHeight) return;
+      box.min.x -= agentRadius; box.max.x += agentRadius;
+      box.min.z -= agentRadius; box.max.z += agentRadius;
+      this.obstacleBoxes.push(box);
     });
 
     const width = groundBox.max.x - groundBox.min.x;
@@ -62,31 +76,25 @@ AFRAME.registerComponent('navmesh-builder', {
       for (let c = 0; c < this.cols; c++) {
         const x0 = groundBox.min.x + c * cellSize;
         const z0 = groundBox.min.z + r * cellSize;
+        const x1 = x0 + cellSize;
+        const z1 = z0 + cellSize;
         const cx = x0 + cellSize * 0.5;
         const cz = z0 + cellSize * 0.5;
 
-        const blocked = obstacleBoxes.some(
-          (b) => cx >= b.min.x && cx <= b.max.x && cz >= b.min.z && cz <= b.max.z
+        // Block the cell if ANY part of it overlaps an expanded obstacle
+        const blocked = this.obstacleBoxes.some(
+          (b) => x1 > b.min.x && x0 < b.max.x && z1 > b.min.z && z0 < b.max.z
         );
         if (blocked) continue;
 
-        // Raycast down onto any ground surface (flat, sloped, or 3D mesh)
         raycaster.set(new THREE.Vector3(cx, rayOriginY, cz), down);
         const hits = raycaster.intersectObject(ground.object3D, true);
         if (hits.length === 0) continue;
 
         this.walkableGrid[r][c] = true;
-        const x1 = x0 + cellSize;
-        const z1 = z0 + cellSize;
         const y = hits[0].point.y + yOffset;
 
-        positions.push(
-          x0, y, z0,
-          x1, y, z0,
-          x1, y, z1,
-          x0, y, z1
-        );
-
+        positions.push(x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1);
         indices.push(
           vertexCount, vertexCount + 2, vertexCount + 1,
           vertexCount, vertexCount + 3, vertexCount + 2
@@ -108,8 +116,12 @@ AFRAME.registerComponent('navmesh-builder', {
       side: THREE.DoubleSide
     });
 
-    const mesh = new THREE.Mesh(geometry, material);
-    this.el.setObject3D('mesh', mesh);
+    this.el.setObject3D('mesh', new THREE.Mesh(geometry, material));
+    this.ready = true;
+    console.log(
+      `[navmesh-builder] built ${this.cols}x${this.rows} grid, ` +
+      `${this.obstacleBoxes.length} blocking obstacles, ${vertexCount / 4} walkable cells`
+    );
   },
 
   worldToGrid(pos) {
@@ -122,19 +134,22 @@ AFRAME.registerComponent('navmesh-builder', {
     };
   },
 
+  /**
+   * Precise point test: inside ground bounds and outside every expanded
+   * obstacle box. (Not limited to grid resolution.)
+   */
   isWalkable(x, z) {
-    if (!this.bounds || this.walkableGrid.length === 0) return true;
-    const { cellSize } = this.data;
-    const c = Math.floor((x - this.bounds.min.x) / cellSize);
-    const r = Math.floor((z - this.bounds.min.z) / cellSize);
-    if (r < 0 || r >= this.rows || c < 0 || c >= this.cols) return false;
-    return Boolean(this.walkableGrid[r][c]);
+    if (!this.ready) return true; // don't trap the player before the build finishes
+    const b = this.bounds;
+    if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z) return false;
+    for (const box of this.obstacleBoxes) {
+      if (x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z) return false;
+    }
+    return true;
   },
 
   getRandomWalkablePosition() {
-    if (!this.bounds || this.walkableGrid.length === 0) {
-      return new AFRAME.THREE.Vector3(0, 0, 0);
-    }
+    if (!this.ready) return new AFRAME.THREE.Vector3(0, 0, 0);
     const walkable = [];
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
@@ -147,9 +162,8 @@ AFRAME.registerComponent('navmesh-builder', {
   },
 
   gridToWorld(r, c) {
-    const THREE = AFRAME.THREE;
     const { cellSize } = this.data;
-    return new THREE.Vector3(
+    return new AFRAME.THREE.Vector3(
       this.bounds.min.x + (c + 0.5) * cellSize,
       0,
       this.bounds.min.z + (r + 0.5) * cellSize
@@ -157,11 +171,10 @@ AFRAME.registerComponent('navmesh-builder', {
   },
 
   findPath(startPos, endPos) {
-    if (!this.bounds || this.walkableGrid.length === 0) return [];
+    if (!this.ready) return [];
 
     const start = this.worldToGrid(startPos);
     const goal = this.worldToGrid(endPos);
-
     if (!this.walkableGrid[goal.r]?.[goal.c]) return [];
 
     const key = (r, c) => `${r},${c}`;
@@ -176,8 +189,10 @@ AFRAME.registerComponent('navmesh-builder', {
     ];
 
     while (open.length > 0) {
-      open.sort((a, b) => a.f - b.f);
-      const curr = open.shift();
+      // Pop the lowest-f node
+      let best = 0;
+      for (let i = 1; i < open.length; i++) if (open[i].f < open[best].f) best = i;
+      const curr = open.splice(best, 1)[0];
       const currKey = key(curr.r, curr.c);
 
       if (curr.r === goal.r && curr.c === goal.c) {
@@ -191,6 +206,7 @@ AFRAME.registerComponent('navmesh-builder', {
         return path;
       }
 
+      if (closed.has(currKey)) continue;
       closed.add(currKey);
 
       for (const [dr, dc, cost] of dirs) {
@@ -198,6 +214,11 @@ AFRAME.registerComponent('navmesh-builder', {
         const nc = curr.c + dc;
         if (nr < 0 || nr >= this.rows || nc < 0 || nc >= this.cols) continue;
         if (!this.walkableGrid[nr][nc]) continue;
+
+        // No corner cutting on diagonals
+        if (dr !== 0 && dc !== 0) {
+          if (!this.walkableGrid[curr.r + dr][curr.c] || !this.walkableGrid[curr.r][curr.c + dc]) continue;
+        }
 
         const nKey = key(nr, nc);
         if (closed.has(nKey)) continue;
@@ -217,7 +238,7 @@ AFRAME.registerComponent('navmesh-builder', {
 });
 
 /**
- * Moves an entity along the path computed by navmesh-builder when clicking .walkable.
+ * nav-agent: moves an entity along an A* path to a clicked point.
  */
 AFRAME.registerComponent('nav-agent', {
   schema: {
@@ -235,9 +256,7 @@ AFRAME.registerComponent('nav-agent', {
       if (!nav) return;
 
       const newPath = nav.findPath(this.el.object3D.position, intersection.point);
-      if (newPath.length > 0) {
-        this.path = newPath;
-      }
+      if (newPath.length > 0) this.path = newPath;
     });
   },
 
@@ -264,8 +283,9 @@ AFRAME.registerComponent('nav-agent', {
 });
 
 /**
- * Constrains a POV camera/player entity to walkable cells on the navmesh,
- * allowing smooth wall-sliding along obstacle edges.
+ * navmesh-constrain. Keeps the entity on walkable ground and slides along
+ * obstacle edges. Put it LAST in the camera's attribute list so it runs
+ * after wasd-controls each frame.
  */
 AFRAME.registerComponent('navmesh-constrain', {
   schema: {
@@ -278,10 +298,9 @@ AFRAME.registerComponent('navmesh-constrain', {
   },
 
   tick() {
-    const navEl = this.data.navmesh;
-    const nav = navEl?.components['navmesh-builder'];
-    if (!nav || !nav.bounds) return;
-   
+    const nav = this.data.navmesh?.components['navmesh-builder'];
+    if (!nav || !nav.ready) return;
+
     const pos = this.el.object3D.position;
 
     if (!this.initialized) {
@@ -295,22 +314,21 @@ AFRAME.registerComponent('navmesh-constrain', {
       return;
     }
 
-    // Slide along X or Z if only one axis is blocked
+    // Slide along whichever axis is still free
     if (nav.isWalkable(pos.x, this.lastValidPos.z)) {
       pos.z = this.lastValidPos.z;
-      this.lastValidPos.copy(pos);
     } else if (nav.isWalkable(this.lastValidPos.x, pos.z)) {
       pos.x = this.lastValidPos.x;
-      this.lastValidPos.copy(pos);
     } else {
       pos.x = this.lastValidPos.x;
       pos.z = this.lastValidPos.z;
     }
+    this.lastValidPos.copy(pos);
   }
 });
 
 /**
- * Enemy bot that chases the player using the navmesh and respawns when shot.
+ * enemy-bot: chases the target along the navmesh; respawns after being shot.
  */
 AFRAME.registerComponent('enemy-bot', {
   schema: {
@@ -322,21 +340,20 @@ AFRAME.registerComponent('enemy-bot', {
   init() {
     this.path = [];
     this.repathTimer = 0;
-    this.alive = true;
-
-    this.el.sceneEl.addEventListener('loaded', () => {
-      this.respawn();
-    });
+    this.alive = false;
+    this.spawned = false;
   },
 
   respawn() {
     const nav = this.data.navmesh?.components['navmesh-builder'];
-    if (!nav) return;
+    if (!nav || !nav.ready) return false;
     const pos = nav.getRandomWalkablePosition();
     this.el.object3D.position.set(pos.x, 0.75, pos.z);
     this.el.setAttribute('visible', true);
     this.path = [];
     this.alive = true;
+    this.spawned = true;
+    return true;
   },
 
   hit() {
@@ -348,17 +365,21 @@ AFRAME.registerComponent('enemy-bot', {
   },
 
   tick(time, delta) {
+    // Spawn as soon as the navmesh is ready
+    if (!this.spawned) {
+      this.respawn();
+      return;
+    }
     if (!this.alive || !this.data.navmesh || !this.data.target) return;
     const nav = this.data.navmesh.components['navmesh-builder'];
-    if (!nav || !nav.bounds) return;
+    if (!nav || !nav.ready) return;
 
     const dt = Math.min(delta / 1000, 0.1);
     this.repathTimer += dt;
 
     if (this.repathTimer >= 0.6) {
       this.repathTimer = 0;
-      const targetPos = this.data.target.object3D.position;
-      this.path = nav.findPath(this.el.object3D.position, targetPos);
+      this.path = nav.findPath(this.el.object3D.position, this.data.target.object3D.position);
     }
 
     if (this.path.length === 0) return;
@@ -381,8 +402,8 @@ AFRAME.registerComponent('enemy-bot', {
 });
 
 /**
- * First-person shooter component attached to the camera.
- * Fires a raycast + visible laser tracer on click or Spacebar.
+ * player-shooter: attach to the camera. Click or Space fires a raycast
+ * with a short-lived tracer line.
  */
 AFRAME.registerComponent('player-shooter', {
   init() {
@@ -390,13 +411,12 @@ AFRAME.registerComponent('player-shooter', {
     this.raycaster = new THREE.Raycaster();
     this.center = new THREE.Vector2(0, 0);
 
-    const shoot = () => this.shoot();
     window.addEventListener('mousedown', (e) => {
       if (e.target.tagName === 'BUTTON') return;
-      shoot();
+      this.shoot();
     });
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Space') shoot();
+      if (e.code === 'Space') this.shoot();
     });
   },
 
@@ -407,9 +427,8 @@ AFRAME.registerComponent('player-shooter', {
 
     this.raycaster.setFromCamera(this.center, cam);
 
-    const enemyEls = Array.from(this.el.sceneEl.querySelectorAll('.enemy'));
     const enemyMeshes = [];
-    enemyEls.forEach((el) => {
+    this.el.sceneEl.querySelectorAll('.enemy').forEach((el) => {
       if (el.getAttribute('visible') !== false) {
         el.object3D.traverse((obj) => {
           if (obj.isMesh) {
@@ -427,15 +446,12 @@ AFRAME.registerComponent('player-shooter', {
 
     const dir = new THREE.Vector3();
     cam.getWorldDirection(dir);
-    const end = hits.length > 0
-      ? hits[0].point
-      : start.clone().add(dir.multiplyScalar(25));
+    const end = hits.length > 0 ? hits[0].point : start.clone().add(dir.multiplyScalar(25));
 
     this.spawnTracer(start, end);
 
     if (hits.length > 0) {
-      const enemyEl = hits[0].object.userData.enemyEl;
-      enemyEl?.components['enemy-bot']?.hit();
+      hits[0].object.userData.enemyEl?.components['enemy-bot']?.hit();
     }
   },
 
@@ -452,4 +468,3 @@ AFRAME.registerComponent('player-shooter', {
     }, 80);
   }
 });
-

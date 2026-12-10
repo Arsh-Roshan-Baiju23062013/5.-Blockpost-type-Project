@@ -2,14 +2,11 @@
 <html>
 
 <head>
-    <title>Arsh's 3d Game</title>
     <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
     <script src="script.js"></script>
     <script src="navmesh.js"></script>
-    <script src="https://recast-api.donmccurdy.com/aframe-inspector-plugin-recast.js"></script>
-    <meta charset="utf-8" />
+        <meta charset="utf-8" />
     <title>A-Frame Arena: Walls, Cover & Safe House</title>
-    <script src="https://aframe.io"></script>
     <script>
 
         AFRAME.registerComponent('arena-movement', {
@@ -75,7 +72,7 @@
 </head>
 
 <body>
-    <a-scene inspector-plugin-recast cursor="rayOrigin: mouse">
+    <a-scene cursor="rayOrigin: mouse">
 
         <a-sky color="#87CEEB"></a-sky>
 
@@ -140,7 +137,7 @@
       
         <a-box class="obstacle" position="4 1.0 -6" rotation="20 0 0" width="3" height="0.2" depth="6" color="#78909C"></a-box>
         <a-box class="obstacle" position="4 1.02 -10.5" width="3" height="2.05" depth="3.5" color="#546E7A"></a-box>
-        <a-entity id="navmesh" navmesh-builder=ground: #ground; obstacles: .obstacle; cellSize: 0.4; agentRadius: 0.4></a-entity>
+        <a-entity id="navmesh" navmesh-builder="ground: #ground; obstacles: .obstacle; cellSize: 0.4; agentRadius: 0.4"></a-entity>
         <a-camera position="0 1.6 0" wasd-controls="acceleration: 28" navmesh-constrain="navmesh: #navmesh"></a-camera>
     </a-scene>
 </body>
