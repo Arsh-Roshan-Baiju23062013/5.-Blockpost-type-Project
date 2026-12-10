@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Arsh's 3d Game</title>
+    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+    <script src="script.js"></script>
+    <script src="navmesh.js"></script>
+    <script src="https://recast-api.donmccurdy.com/aframe-inspector-plugin-recast.js"></script>
+    <meta charset="utf-8" />
+    <title>A-Frame Arena: Walls, Cover & Safe House</title>
+    <script src="https://aframe.io"></script>
+    <script>
+
+        AFRAME.registerComponent('arena-movement', {
+            init: function () {
+                this.lastSafePos = new THREE.Vector3(0, 0, 2);
+                this.playerRadius = 0.45;
+            },
+
+            tick: function () {
+                const pos = this.el.object3D.position;
+                let targetY = 0;
+
+                // Ramp area on the right (x: 2.5 to 5.5)
+                if (pos.x >= 2.5 && pos.x <= 5.5) {
+                    if (pos.z <= -3.18 && pos.z >= -8.82) {
+                        targetY = (-3.18 - pos.z) * Math.tan((20 * Math.PI) / 180);
+                    } else if (pos.z < -8.82 && pos.z >= -12.2) {
+                        targetY = 2.05;
+                    }
+                }
+
+                pos.y += (targetY - pos.y) * 0.2;
+
+                const solids = document.querySelectorAll('[solid]');
+                let collided = false;
+
+                for (let i = 0; i < solids.length; i++) {
+                    const wall = solids[i];
+                    const wPos = wall.object3D.position;
+                    const width = parseFloat(wall.getAttribute('width')) || 1;
+                    const height = parseFloat(wall.getAttribute('height')) || 1;
+                    const depth = parseFloat(wall.getAttribute('depth')) || 1;
+
+                    const playerFeet = pos.y;
+                    const playerHead = pos.y + 1.6;
+                    const wallBottom = wPos.y - height / 2;
+                    const wallTop = wPos.y + height / 2;
+
+                    if (playerHead > wallBottom + 0.1 && playerFeet < wallTop - 0.1) {
+                        const minX = wPos.x - width / 2 - this.playerRadius;
+                        const maxX = wPos.x + width / 2 + this.playerRadius;
+                        const minZ = wPos.z - depth / 2 - this.playerRadius;
+                        const maxZ = wPos.z + depth / 2 + this.playerRadius;
+
+                        if (pos.x > minX && pos.x < maxX && pos.z > minZ && pos.z < maxZ) {
+                            collided = true;
+                            break;
+                        }
+                    }
+                }
+
+
+                if (collided) {
+                    pos.x = this.lastSafePos.x;
+                    pos.z = this.lastSafePos.z;
+                } else {
+                    this.lastSafePos.x = pos.x;
+                    this.lastSafePos.z = pos.z;
+                }
+            }
+        });
+    </script>
+</head>
+
+<body>
+    <a-scene inspector-plugin-recast cursor="rayOrigin: mouse">
+
+        <a-sky color="#87CEEB"></a-sky>
+
+  
+
+        
+
+
+       
+        <a-plane id="ground" position="0 0 0" rotation="-90 0 0" width="50" height="50" color="#4CAF50"></a-plane>
+ 
+        <a-box class="obstacle" position="0 2 -22" width="44" height="4" depth="1" color="#607D8B" solid></a-box>
+        <a-box class="obstacle" position="0 2 18" width="44" height="4" depth="1" color="#607D8B" solid></a-box>
+        <a-box class="obstacle" position="-22 2 -2" width="1" height="4" depth="40" color="#607D8B" solid></a-box>
+        <a-box class="obstacle" position="22 2 -2" width="1" height="4" depth="40" color="#607D8B" solid></a-box>
+
+
+        <a-box class="obstacle" position="-3 1.25 -2" width="4" height="2.5" depth="0.6" color="#D84315" solid></a-box>
+
+        <a-box class="obstacle" position="1.2 0.55 -2" width="2.5" height="1.1" depth="0.6" color="#FF8F00" solid></a-box>
+        <a-box class="obstacle" position="-7 0.55 -4" width="0.6" height="1.1" depth="3" color="#FF8F00" solid></a-box>
+     
+        <a-box class="obstacle" position="9 1.25 -2" width="4" height="2.5" depth="0.6" color="#455A64" solid></a-box>
+        <a-box class="obstacle" position="11 1.25 -4" width="0.6" height="2.5" depth="4" color="#455A64" solid></a-box>
+
+  
+        <a-box class="obstacle" position="-12 0.02 7" width="8" height="0.04" depth="8" color="#BCAAA4"></a-box>
+        
+        <a-box class="obstacle" position="-12 1.75 11" width="8.5" height="3.5" depth="0.5" color="#8D6E63" solid></a-box>
+     
+        <a-box class="obstacle" position="-16 1.75 7" width="0.5" height="3.5" depth="8" color="#8D6E63" solid></a-box>
+        <a-box class="obstacle" position="-8 1.75 7" width="0.5" height="3.5" depth="8" color="#8D6E63" solid></a-box>
+        
+        <a-box class="obstacle" position="-14.6 1.75 3" width="2.8" height="3.5" depth="0.5" color="#8D6E63" solid></a-box>
+        <a-box class="obstacle" position="-9.4 1.75 3" width="2.8" height="3.5" depth="0.5" color="#8D6E63" solid></a-box>
+        
+        <a-box class="obstacle" position="-12 3.1 3" width="2.4" height="0.8" depth="0.5" color="#6D4C41"></a-box>
+        
+        <a-box class="obstacle" position="-12 3.65 7" width="9" height="0.3" depth="9" color="#4E342E"></a-box>
+        
+        <a-text value="SAFE HOUSE" position="-12 3.1 2.7" align="center" color="#A5D6A7" width="6"></a-text>
+
+        
+        <a-box class="obstacle" position="-2 1 -5" width="1" height="1" depth="1" color="#FFD54F" solid
+            animation__bounce="property: position; to: -2 1.4 -5; dir: alternate; dur: 150; loop: 2; startEvents: click"
+            animation__color="property: material.color; to: #8D6E63; dur: 200; startEvents: click"></a-box>
+        <a-box class="obstacle" position="0 1 -6" width="1" height="1" depth="1" color="#FFD54F" solid
+            animation__bounce="property: position; to: 0 1.4 -6; dir: alternate; dur: 150; loop: 2; startEvents: click"
+            animation__color="property: material.color; to: #8D6E63; dur: 200; startEvents: click"></a-box>
+
+        
+        <a-box class="obstacle" position="-3 0.5 -10" width="1" height="1" depth="1" color="#42A5F5" solid></a-box>
+        <a-box class="obstacle" position="-1.5 1.25 -10" width="1" height="2.5" depth="1" color="#AB47BC" solid></a-box>
+        <a-box class="obstacle" position="0.5 0.5 -10" width="2.5" height="1" depth="1" color="#FF7043" solid></a-box>
+
+        
+        <a-triangle class="obstacle" position="-2 1 -13" vertex-a="0 1.5 0" vertex-b="-1.5 -1 0" vertex-c="1.5 -1 0" color="#FF5252"
+            material="side: double"></a-triangle>
+        <a-cone class="obstacle" position="-5 1 -13" radius-bottom="1.2" radius-top="0" height="2" segments-radial="3"
+            color="#EC407A"></a-cone>
+
+      
+        <a-box class="obstacle" position="4 1.0 -6" rotation="20 0 0" width="3" height="0.2" depth="6" color="#78909C"></a-box>
+        <a-box class="obstacle" position="4 1.02 -10.5" width="3" height="2.05" depth="3.5" color="#546E7A"></a-box>
+        <a-entity id="navmesh" navmesh-builder=ground: #ground; obstacles: .obstacle; cellSize: 0.4; agentRadius: 0.4></a-entity>
+        <a-camera position="0 1.6 0" wasd-controls="acceleration: 28" navmesh-constrain="navmesh: #navmesh"></a-camera>
+    </a-scene>
+</body>
+
+</html>
